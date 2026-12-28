@@ -11,7 +11,7 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List
 
-ALL_RULES = ["CSF001", "CSF002", "CSF003", "CSF004", "CSF005", "CSF006"]
+ALL_RULES = ["CSF001", "CSF002", "CSF003", "CSF004", "CSF005", "CSF006", "CSF007"]
 
 
 def load_report(path: Path) -> Dict[str, Any]:
