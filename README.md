@@ -51,3 +51,18 @@ uv run cst-fix history --db cstfix_results.db
 ```bash
 uv run pytest -v
 ```
+
+## 开源仓库实测与出图
+
+```bash
+# 拉取 click 与 requests 并执行扫描与 dry-run diff 预览
+bash experiments/run_eval.sh
+
+# 汇总 JSON 报告并生成规则分布柱状图
+uv run --with matplotlib python experiments/plot_results.py \
+  reports/click.json reports/requests.json \
+  --out-chart reports/rule_distribution.png \
+  --out-table reports/summary_table.md
+```
+
+详见 [experiments/eval_repos.md](experiments/eval_repos.md) 与 [docs/report.md](docs/report.md)。
