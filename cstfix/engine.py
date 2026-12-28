@@ -46,7 +46,7 @@ def iter_python_files(target: Path, ignore_dirs: Set[str] | None = None) -> Iter
         return
 
     for path in sorted(target.rglob("*.py")):
-        if any(part in ignored for part in path.parts):
+        if path.name.startswith("._") or any(part in ignored for part in path.parts):
             continue
         yield path
 
