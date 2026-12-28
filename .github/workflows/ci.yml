@@ -31,4 +31,6 @@ jobs:
         run: uv run pytest -v
 
       - name: Self-scan repository with cst-fix
-        run: uv run cst-fix scan cstfix tests --keep-docstring-pass
+        run: |
+          uv run cst-fix scan cstfix --keep-docstring-pass
+          uv run cst-fix scan tests --keep-docstring-pass
