@@ -6,18 +6,40 @@ import libcst as cst
 
 from cstfix.rules.base import BaseRule, register_rule
 
+_MUTABLE_CTORS = {
+    "list",
+    "dict",
+    "set",
+    "defaultdict",
+    "deque",
+    "OrderedDict",
+    "Counter",
+}
+
+
+def _is_mutable_call(node: cst.Call) -> bool:
+    if isinstance(node.func, cst.Name) and node.func.value in _MUTABLE_CTORS:
+        return True
+    if (
+        isinstance(node.func, cst.Attribute)
+        and isinstance(node.func.value, cst.Name)
+        and node.func.value.value == "collections"
+        and node.func.attr.value in _MUTABLE_CTORS
+    ):
+        return True
+    return False
+
 
 def _is_mutable_default(node: cst.BaseExpression | None) -> bool:
+    """递归识别可变默认参数表达式（含常见容器构造器及嵌套在元组中的可变容器）。"""
     if node is None:
         return False
     if isinstance(node, (cst.List, cst.Dict, cst.Set)):
         return True
-    if (
-        isinstance(node, cst.Call)
-        and isinstance(node.func, cst.Name)
-        and node.func.value in ("list", "dict", "set")
-    ):
-        return True
+    if isinstance(node, cst.Call):
+        return _is_mutable_call(node)
+    if isinstance(node, cst.Tuple):
+        return any(_is_mutable_default(elem.value) for elem in node.elements)
     return False
 
 
@@ -30,11 +52,45 @@ def _is_docstring_stmt(stmt: cst.BaseStatement) -> bool:
     )
 
 
+def _build_guard_stmt(param_name: str, default_expr: cst.BaseExpression) -> cst.If:
+    return cst.If(
+        test=cst.Comparison(
+            left=cst.Name(param_name),
+            comparisons=[
+                cst.ComparisonTarget(
+                    operator=cst.Is(),
+                    comparator=cst.Name("None"),
+                )
+            ],
+        ),
+        body=cst.IndentedBlock(
+            body=[
+                cst.SimpleStatementLine(
+                    body=[
+                        cst.Assign(
+                            targets=[cst.AssignTarget(target=cst.Name(param_name))],
+                            value=default_expr,
+                        )
+                    ]
+                )
+            ]
+        ),
+    )
+
+
+def _expand_simple_suite(suite: cst.SimpleStatementSuite) -> cst.IndentedBlock:
+    """将单行函数体（SimpleStatementSuite）展开为多行 IndentedBlock。"""
+    stmts: List[cst.BaseStatement] = [
+        cst.SimpleStatementLine(body=[small_stmt]) for small_stmt in suite.body
+    ]
+    return cst.IndentedBlock(body=stmts)
+
+
 @register_rule
 class MutableDefaultRule(BaseRule):
     rule_id = "CSF004"
     name = "mutable-default-arg"
-    description = "函数参数使用了可变默认值（list/dict/set），易导致多次调用共享状态"
+    description = "函数参数使用了可变默认值（list/dict/set 等），易导致多次调用共享状态"
     severity = "error"
     fixable = True
 
@@ -88,42 +144,20 @@ class MutableDefaultRule(BaseRule):
             kwonly_params=new_kw,
         )
 
-        # 仅对多行 IndentedBlock 自动插入初始化守卫语句，避免破坏单行函数体
-        if not isinstance(updated_node.body, cst.IndentedBlock):
+        # 同时支持多行 IndentedBlock 与单行 SimpleStatementSuite
+        if isinstance(updated_node.body, cst.SimpleStatementSuite):
+            target_block = _expand_simple_suite(updated_node.body)
+        elif isinstance(updated_node.body, cst.IndentedBlock):
+            target_block = updated_node.body
+        else:
             return updated_node.with_changes(params=new_params)
 
-        guard_stmts: List[cst.BaseStatement] = []
-        for param_name, default_expr in guards:
-            guard_stmt = cst.If(
-                test=cst.Comparison(
-                    left=cst.Name(param_name),
-                    comparisons=[
-                        cst.ComparisonTarget(
-                            operator=cst.Is(),
-                            comparator=cst.Name("None"),
-                        )
-                    ],
-                ),
-                body=cst.IndentedBlock(
-                    body=[
-                        cst.SimpleStatementLine(
-                            body=[
-                                cst.Assign(
-                                    targets=[cst.AssignTarget(target=cst.Name(param_name))],
-                                    value=default_expr,
-                                )
-                            ]
-                        )
-                    ]
-                ),
-            )
-            guard_stmts.append(guard_stmt)
-
-        body_stmts = list(updated_node.body.body)
+        guard_stmts = [_build_guard_stmt(name, expr) for name, expr in guards]
+        body_stmts = list(target_block.body)
         insert_idx = 1 if body_stmts and _is_docstring_stmt(body_stmts[0]) else 0
         new_body_stmts = body_stmts[:insert_idx] + guard_stmts + body_stmts[insert_idx:]
 
         return updated_node.with_changes(
             params=new_params,
-            body=updated_node.body.with_changes(body=new_body_stmts),
+            body=target_block.with_changes(body=new_body_stmts),
         )

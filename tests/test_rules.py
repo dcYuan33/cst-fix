@@ -151,3 +151,22 @@ def test_csf007_skips_init_reexports():
     assert res.error is None
     assert res.findings == []
     assert not res.has_changes
+
+
+def test_csf004_single_line_body_and_nested_defaults():
+    src = (
+        "def single(x, items=[]): return items + [x]\n"
+        "def nested(cfg=([], {})):\n"
+        "    return cfg\n"
+    )
+    res = analyze_source(src, rule_ids=["CSF004"], auto_fix=True)
+    assert res.error is None
+    assert len(res.findings) == 2
+    assert "def single(x, items=None):" in res.modified_code
+    assert "if items is None:" in res.modified_code
+    assert "items = []" in res.modified_code
+    assert "return items + [x]" in res.modified_code
+    assert "def nested(cfg=None):" in res.modified_code
+    assert "if cfg is None:" in res.modified_code
+    assert "cfg = ([], {})" in res.modified_code
+    ast.parse(res.modified_code)
