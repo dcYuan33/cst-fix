@@ -8,6 +8,7 @@ from cstfix.rules import (  # noqa: F401
     mutable_default,
     none_cmp,
     redundant_pass,
+    unused_import,
 )
 
 __all__ = ["BaseRule", "RULE_REGISTRY"]

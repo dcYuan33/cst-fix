@@ -113,3 +113,41 @@ def test_scan_and_sqlite_storage(tmp_path: Path):
     stats = storage.get_rule_stats(run_id)
     rule_ids = {rid for rid, _, _ in stats}
     assert {"CSF001", "CSF002", "CSF003", "CSF004", "CSF005", "CSF006"}.issubset(rule_ids)
+
+
+def test_csf007_unused_import_and_dunder_all():
+    src = (
+        "from __future__ import annotations\n"
+        "import os, sys\n"
+        "import json as j\n"
+        "from pathlib import Path, PurePath\n"
+        '__all__ = ["PurePath"]\n'
+        'print(os.getcwd(), Path("."), j.dumps({}))\n'
+    )
+    res = analyze_source(src, rule_ids=["CSF007"], auto_fix=True)
+    assert res.error is None
+    assert len(res.findings) == 1
+    assert "sys" in res.findings[0].message
+    assert "import os" in res.modified_code
+    assert "sys" not in res.modified_code
+    assert "PurePath" in res.modified_code
+    assert "from __future__ import annotations" in res.modified_code
+    ast.parse(res.modified_code)
+
+
+def test_csf007_removes_entire_unused_import_line():
+    src = "import re\n\ndef greet():\n    return 'hi'\n"
+    res = analyze_source(src, rule_ids=["CSF007"], auto_fix=True)
+    assert res.error is None
+    assert len(res.findings) == 1
+    assert "import re" not in res.modified_code
+    assert "def greet():" in res.modified_code
+    ast.parse(res.modified_code)
+
+
+def test_csf007_skips_init_reexports():
+    src = "from .core import Helper\n"
+    res = analyze_source(src, file_path="pkg/__init__.py", rule_ids=["CSF007"], auto_fix=True)
+    assert res.error is None
+    assert res.findings == []
+    assert not res.has_changes

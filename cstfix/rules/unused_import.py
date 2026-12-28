@@ -1,0 +1,156 @@
+"""CSF007: 基于 LibCST ScopeProvider 检测并安全移除未使用的 import 语句。"""
+
+from typing import List, Set
+
+import libcst as cst
+from libcst.metadata import ImportAssignment, PositionProvider, ScopeProvider
+
+from cstfix.rules.base import BaseRule, register_rule
+
+
+def _collect_dunder_all(module: cst.Module) -> Set[str]:
+    """提取模块顶层 `__all__ = [...]` / `(...)` 中显式导出的符号名。"""
+    exported: Set[str] = set()
+    for stmt in module.body:
+        if not isinstance(stmt, cst.SimpleStatementLine):
+            continue
+        for small in stmt.body:
+            if not isinstance(small, cst.Assign):
+                continue
+            is_all = any(
+                isinstance(t.target, cst.Name) and t.target.value == "__all__"
+                for t in small.targets
+            )
+            if not is_all:
+                continue
+            if isinstance(small.value, (cst.List, cst.Tuple, cst.Set)):
+                for elem in small.value.elements:
+                    val = elem.value
+                    if isinstance(val, cst.SimpleString):
+                        raw = val.evaluated_value
+                        if isinstance(raw, str):
+                            exported.add(raw)
+    return exported
+
+
+def _alias_bound_name(alias: cst.ImportAlias) -> str | None:
+    """获取单个 ImportAlias 绑定到当前作用域的顶层名称。"""
+    if isinstance(alias.name, cst.Name) and alias.name.value == "*":
+        return None
+    if alias.asname is not None and isinstance(alias.asname.name, cst.Name):
+        return alias.asname.name.value
+    # 对于 `import a.b.c`，无 as 别名时实际绑定的是根包名 `a`
+    name_node = alias.name
+    while isinstance(name_node, cst.Attribute):
+        name_node = name_node.value
+    if isinstance(name_node, cst.Name):
+        return name_node.value
+    return None
+
+
+def _is_future_import(node: cst.ImportFrom) -> bool:
+    return isinstance(node.module, cst.Name) and node.module.value == "__future__"
+
+
+def _strip_last_comma(aliases: List[cst.ImportAlias]) -> List[cst.ImportAlias]:
+    if not aliases:
+        return aliases
+    last = aliases[-1]
+    if last.comma is not cst.MaybeSentinel.DEFAULT:
+        aliases[-1] = last.with_changes(comma=cst.MaybeSentinel.DEFAULT)
+    return aliases
+
+
+@register_rule
+class UnusedImportRule(BaseRule):
+    rule_id = "CSF007"
+    name = "unused-import"
+    description = "基于 ScopeProvider 检测当前作用域中未被引用的 import 语句"
+    severity = "warning"
+    fixable = True
+
+    METADATA_DEPENDENCIES = (PositionProvider, ScopeProvider)
+
+    def __init__(self, file_path: str = "<string>", auto_fix: bool = False) -> None:
+        super().__init__(file_path=file_path, auto_fix=auto_fix)
+        self._exported_names: Set[str] = set()
+        self._skip_reexport_file: bool = file_path.endswith("__init__.py")
+
+    def visit_Module(self, node: cst.Module) -> bool:
+        if self._skip_reexport_file:
+            return False
+        self._exported_names = _collect_dunder_all(node)
+        return True
+
+    def _unused_names_for_stmt(self, stmt_node: cst.Import | cst.ImportFrom) -> Set[str]:
+        scope = self.get_metadata(ScopeProvider, stmt_node, default=None)
+        if scope is None:
+            return set()
+        unused: Set[str] = set()
+        for assignment in scope.assignments:
+            if not isinstance(assignment, ImportAssignment):
+                continue
+            if assignment.node is not stmt_node:
+                continue
+            if assignment.name in self._exported_names:
+                continue
+            if len(assignment.references) == 0:
+                unused.add(assignment.name)
+        return unused
+
+    def _process_aliases(
+        self,
+        orig_stmt: cst.Import | cst.ImportFrom,
+        upd_stmt: cst.Import | cst.ImportFrom,
+        orig_aliases: tuple[cst.ImportAlias, ...],
+        upd_aliases: tuple[cst.ImportAlias, ...],
+    ) -> cst.BaseSmallStatement | cst.RemovalSentinel:
+        unused_names = self._unused_names_for_stmt(orig_stmt)
+        if not unused_names:
+            return upd_stmt
+
+        kept: List[cst.ImportAlias] = []
+        removed_any = False
+
+        for orig_alias, upd_alias in zip(orig_aliases, upd_aliases):
+            bound = _alias_bound_name(orig_alias)
+            if bound and bound in unused_names:
+                self.add_finding(
+                    orig_alias,
+                    f"未使用的导入 '{bound}'，建议移除以保持命名空间整洁",
+                    fixed=self.auto_fix,
+                )
+                if self.auto_fix:
+                    removed_any = True
+                    continue
+            kept.append(upd_alias)
+
+        if not removed_any:
+            return upd_stmt
+        if not kept:
+            return cst.RemoveFromParent()
+        return upd_stmt.with_changes(names=_strip_last_comma(kept))
+
+    def leave_Import(
+        self,
+        original_node: cst.Import,
+        updated_node: cst.Import,
+    ) -> cst.BaseSmallStatement | cst.RemovalSentinel:
+        if self._skip_reexport_file:
+            return updated_node
+        return self._process_aliases(
+            original_node, updated_node, original_node.names, updated_node.names
+        )
+
+    def leave_ImportFrom(
+        self,
+        original_node: cst.ImportFrom,
+        updated_node: cst.ImportFrom,
+    ) -> cst.BaseSmallStatement | cst.RemovalSentinel:
+        if self._skip_reexport_file or _is_future_import(original_node):
+            return updated_node
+        if isinstance(original_node.names, cst.ImportStar):
+            return updated_node
+        return self._process_aliases(
+            original_node, updated_node, original_node.names, updated_node.names
+        )
