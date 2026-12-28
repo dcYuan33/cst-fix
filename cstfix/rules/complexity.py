@@ -44,6 +44,16 @@ class ComplexityRule(BaseRule):
     max_lines: int = 50
     max_nesting: int = 4
 
+    def __init__(
+        self,
+        file_path: str = "<string>",
+        auto_fix: bool = False,
+        options: dict | None = None,
+    ) -> None:
+        super().__init__(file_path=file_path, auto_fix=auto_fix, options=options)
+        self.max_lines = int(self.options.get("max_lines", self.max_lines))
+        self.max_nesting = int(self.options.get("max_nesting", self.max_nesting))
+
     def leave_FunctionDef(
         self,
         original_node: cst.FunctionDef,

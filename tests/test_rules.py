@@ -218,3 +218,36 @@ def test_csf007_respects_type_checking_and_string_annotations():
     assert "from collections.abc import Sequence" in res.modified_code
     assert "unused_mod" not in res.modified_code
     ast.parse(res.modified_code)
+
+
+def test_pyproject_config_and_custom_complexity_thresholds(tmp_path: Path):
+    from cstfix.config import load_config
+
+    pyproject = tmp_path / "pyproject.toml"
+    pyproject.write_text(
+        "[tool.cst-fix]\n"
+        'rules = ["CSF006"]\n'
+        "max_lines = 5\n"
+        "max_nesting = 1\n"
+        "keep_docstring_pass = true\n"
+        'ignore_dirs = ["generated"]\n',
+        encoding="utf-8",
+    )
+    cfg = load_config(tmp_path)
+    assert cfg.rules == ["CSF006"]
+    assert cfg.max_lines == 5
+    assert cfg.max_nesting == 1
+    assert cfg.keep_docstring_pass is True
+    assert cfg.ignore_dirs == ["generated"]
+
+    src = (
+        "def shallow(x):\n"
+        "    if x:\n"
+        "        if x > 1:\n"
+        "            return 1\n"
+        "    return 0\n"
+    )
+    res = analyze_source(src, rule_ids=cfg.rules, rule_options=cfg.to_rule_options())
+    assert res.error is None
+    assert len(res.findings) == 1
+    assert "嵌套深度" in res.findings[0].message

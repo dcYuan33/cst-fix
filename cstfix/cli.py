@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from cstfix import __version__
+from cstfix.config import load_config
 from cstfix.engine import scan_path
 from cstfix.models import ScanSummary
 from cstfix.rules import RULE_REGISTRY
@@ -191,12 +192,17 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.command in ("scan", "fix"):
         auto_fix = args.command == "fix"
         apply_changes = bool(auto_fix and args.apply)
+        cfg = load_config(args.path)
+        effective_rules = args.rule or cfg.rules
+        effective_keep_pass = bool(args.keep_docstring_pass or cfg.keep_docstring_pass)
         summary = scan_path(
             args.path,
-            rule_ids=args.rule,
+            rule_ids=effective_rules,
             auto_fix=auto_fix,
             apply=apply_changes,
-            keep_docstring_pass=args.keep_docstring_pass,
+            keep_docstring_pass=effective_keep_pass,
+            rule_options=cfg.to_rule_options(),
+            ignore_dirs=set(cfg.ignore_dirs) if cfg.ignore_dirs else None,
         )
         _print_summary_text(summary, show_diff=auto_fix and not apply_changes)
 

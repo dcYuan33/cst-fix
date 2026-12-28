@@ -57,20 +57,23 @@ def analyze_source(
     rule_ids: Optional[Sequence[str]] = None,
     auto_fix: bool = False,
     keep_docstring_pass: bool = False,
+    rule_options: Optional[dict] = None,
 ) -> FileResult:
     """对单段 Python 源码执行逐规则检测与（可选）无损自动修复。"""
     result = FileResult(file_path=file_path, original_code=source_code, modified_code=source_code)
     selected_ids = resolve_rule_ids(rule_ids)
     current_code = source_code
     all_findings: List[Finding] = []
-    rule_options = {"keep_docstring_pass": keep_docstring_pass}
+    merged_options = {"keep_docstring_pass": keep_docstring_pass}
+    if rule_options:
+        merged_options.update(rule_options)
 
     try:
         for rule_id in selected_ids:
             module = cst.parse_module(current_code)
             wrapper = MetadataWrapper(module)
             rule_cls = RULE_REGISTRY[rule_id]
-            rule = rule_cls(file_path=file_path, auto_fix=auto_fix, options=rule_options)
+            rule = rule_cls(file_path=file_path, auto_fix=auto_fix, options=merged_options)
             new_module = wrapper.visit(rule)
             all_findings.extend(rule.findings)
             if auto_fix and rule.fixable and new_module.code != current_code:
@@ -94,14 +97,17 @@ def scan_path(
     auto_fix: bool = False,
     apply: bool = False,
     keep_docstring_pass: bool = False,
+    rule_options: Optional[dict] = None,
+    ignore_dirs: Optional[Set[str]] = None,
 ) -> ScanSummary:
     """扫描指定文件或目录，可选预览 diff 或直接写回修复结果。"""
     target = Path(target_path)
     if not target.exists():
         raise FileNotFoundError(f"目标路径不存在: {target}")
 
+    effective_ignore = DEFAULT_IGNORE_DIRS | ignore_dirs if ignore_dirs else DEFAULT_IGNORE_DIRS
     summary = ScanSummary(target_path=str(target))
-    for py_file in iter_python_files(target):
+    for py_file in iter_python_files(target, ignore_dirs=effective_ignore):
         summary.files_scanned += 1
         try:
             original_code = py_file.read_text(encoding="utf-8")
@@ -118,6 +124,7 @@ def scan_path(
             rule_ids=rule_ids,
             auto_fix=auto_fix,
             keep_docstring_pass=keep_docstring_pass,
+            rule_options=rule_options,
         )
         if file_res.error:
             summary.files_with_errors += 1
