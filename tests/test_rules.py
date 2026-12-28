@@ -1,0 +1,115 @@
+"""cst-fix 核心规则与引擎的 pytest 单元测试。"""
+
+import ast
+from pathlib import Path
+
+from cstfix.engine import analyze_source, scan_path
+from cstfix.storage import ResultStorage
+
+
+FIXTURE_FILE = Path(__file__).parent / "fixtures" / "sample_smells.py"
+
+
+def test_csf001_none_comparison_preserves_comments():
+    src = "def f(x):\n    # keep header comment\n    if x == None:  # inline note\n        return x != None\n"
+    res = analyze_source(src, rule_ids=["CSF001"], auto_fix=True)
+    assert res.error is None
+    assert len(res.findings) == 2
+    assert "x is None" in res.modified_code
+    assert "x is not None" in res.modified_code
+    assert "# keep header comment" in res.modified_code
+    assert "# inline note" in res.modified_code
+    ast.parse(res.modified_code)
+
+
+def test_csf002_bool_comparison():
+    src = "def f(flag):\n    return flag == True and flag != False\n"
+    res = analyze_source(src, rule_ids=["CSF002"], auto_fix=True)
+    assert res.error is None
+    assert len(res.findings) == 2
+    assert "flag is True" in res.modified_code
+    assert "flag is not False" in res.modified_code
+    ast.parse(res.modified_code)
+
+
+def test_csf003_bare_except():
+    src = "try:\n    x = 1\nexcept:  # swallow\n    x = 0\n"
+    res = analyze_source(src, rule_ids=["CSF003"], auto_fix=True)
+    assert res.error is None
+    assert len(res.findings) == 1
+    assert "except Exception:  # swallow" in res.modified_code
+    ast.parse(res.modified_code)
+
+
+def test_csf004_mutable_default_arg_keeps_docstring():
+    src = (
+        "def add(item, items=[]):\n"
+        '    """Add an item."""\n'
+        "    items.append(item)\n"
+        "    return items\n"
+    )
+    res = analyze_source(src, rule_ids=["CSF004"], auto_fix=True)
+    assert res.error is None
+    assert len(res.findings) == 1
+    assert "def add(item, items=None):" in res.modified_code
+    assert '"""Add an item."""' in res.modified_code
+    assert "if items is None:" in res.modified_code
+    assert "items = []" in res.modified_code
+    # docstring 仍应位于函数体第一条语句
+    tree = ast.parse(res.modified_code)
+    func = tree.body[0]
+    assert ast.get_docstring(func) == "Add an item."
+
+
+def test_csf005_redundant_pass_only_in_non_empty_block():
+    src = (
+        "def keep_empty():\n"
+        "    pass\n\n"
+        "def drop_redundant(x):\n"
+        "    pass\n"
+        "    return x\n"
+    )
+    res = analyze_source(src, rule_ids=["CSF005"], auto_fix=True)
+    assert res.error is None
+    assert len(res.findings) == 1
+    assert "def keep_empty():\n    pass" in res.modified_code
+    assert "def drop_redundant(x):\n    return x" in res.modified_code
+    ast.parse(res.modified_code)
+
+
+def test_csf006_complexity_detection():
+    src = FIXTURE_FILE.read_text(encoding="utf-8")
+    res = analyze_source(src, rule_ids=["CSF006"], auto_fix=False)
+    assert res.error is None
+    assert any("deeply_nested" in f.message for f in res.findings)
+    assert not res.has_changes
+
+
+def test_no_false_positive_in_strings_and_comments():
+    src = (
+        "# x == None inside comment\n"
+        'msg = "if x == None: except: pass"\n'
+        "def ok(x=None):\n"
+        "    return x is None\n"
+    )
+    res = analyze_source(src, auto_fix=False)
+    assert res.error is None
+    assert res.findings == []
+
+
+def test_scan_and_sqlite_storage(tmp_path: Path):
+    db_path = tmp_path / "results.db"
+    summary = scan_path(FIXTURE_FILE, auto_fix=True, apply=False)
+    assert summary.files_scanned == 1
+    assert summary.files_with_issues == 1
+    assert summary.total_findings >= 6
+
+    storage = ResultStorage(str(db_path))
+    run_id = storage.save_summary(summary)
+    runs = storage.list_runs()
+    assert len(runs) == 1
+    assert runs[0]["id"] == run_id
+
+    stats = storage.get_rule_stats(run_id)
+    rule_ids = {rid for rid, _, _ in stats}
+    assert {"CSF001", "CSF002", "CSF003", "CSF004", "CSF005", "CSF006"}.issubset(rule_ids)
