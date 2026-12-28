@@ -123,6 +123,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_scan = subparsers.add_parser("scan", help="扫描文件或目录中的代码异味")
     p_scan.add_argument("path", help="目标 Python 文件或目录路径")
     p_scan.add_argument("--rule", action="append", help="仅启用指定规则 ID，可重复传入")
+    p_scan.add_argument(
+        "--keep-docstring-pass",
+        action="store_true",
+        help="CSF005 保留仅包含 docstring + pass 的占位实现",
+    )
     p_scan.add_argument("--db", help="将本次扫描结果写入指定 SQLite 数据库")
     p_scan.add_argument("--json", dest="json_out", help="导出 JSON 报告路径")
     p_scan.add_argument("--md", dest="md_out", help="导出 Markdown 报告路径")
@@ -131,6 +136,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_fix = subparsers.add_parser("fix", help="自动修复可修复的代码异味")
     p_fix.add_argument("path", help="目标 Python 文件或目录路径")
     p_fix.add_argument("--rule", action="append", help="仅启用指定规则 ID，可重复传入")
+    p_fix.add_argument(
+        "--keep-docstring-pass",
+        action="store_true",
+        help="CSF005 保留仅包含 docstring + pass 的占位实现",
+    )
     mode_group = p_fix.add_mutually_exclusive_group()
     mode_group.add_argument("--dry-run", action="store_true", help="仅预览 unified diff（默认）")
     mode_group.add_argument("--apply", action="store_true", help="将修改直接写回原文件")
@@ -186,6 +196,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             rule_ids=args.rule,
             auto_fix=auto_fix,
             apply=apply_changes,
+            keep_docstring_pass=args.keep_docstring_pass,
         )
         _print_summary_text(summary, show_diff=auto_fix and not apply_changes)
 

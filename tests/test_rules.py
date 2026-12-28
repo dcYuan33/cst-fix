@@ -170,3 +170,31 @@ def test_csf004_single_line_body_and_nested_defaults():
     assert "if cfg is None:" in res.modified_code
     assert "cfg = ([], {})" in res.modified_code
     ast.parse(res.modified_code)
+
+
+def test_csf005_keep_docstring_pass_option():
+    src = (
+        "def hook(req):\n"
+        '    """Override to customize request."""\n'
+        "    pass\n\n"
+        "def extra_pass(x):\n"
+        "    pass\n"
+        "    return x\n"
+    )
+    # 默认模式：两处都会被报告并移除
+    res_default = analyze_source(src, rule_ids=["CSF005"], auto_fix=True)
+    assert res_default.error is None
+    assert len(res_default.findings) == 2
+
+    # 开启 keep_docstring_pass：仅移除 extra_pass 中的冗余 pass，保留 docstring + pass
+    res_keep = analyze_source(
+        src,
+        rule_ids=["CSF005"],
+        auto_fix=True,
+        keep_docstring_pass=True,
+    )
+    assert res_keep.error is None
+    assert len(res_keep.findings) == 1
+    assert '"""Override to customize request."""\n    pass' in res_keep.modified_code
+    assert "def extra_pass(x):\n    return x" in res_keep.modified_code
+    ast.parse(res_keep.modified_code)

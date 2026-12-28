@@ -1,0 +1,15 @@
+- id: cst-fix-scan
+  name: cst-fix scan
+  description: 使用 LibCST 扫描暂存区 Python 文件中的代码异味（不修改原文件）
+  entry: cst-fix scan
+  language: python
+  types: [python]
+  require_serial: false
+
+- id: cst-fix
+  name: cst-fix (dry-run preview)
+  description: 预览暂存区 Python 文件的无损自动修复 unified diff
+  entry: cst-fix fix --dry-run
+  language: python
+  types: [python]
+  require_serial: false

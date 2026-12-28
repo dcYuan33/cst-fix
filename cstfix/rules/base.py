@@ -19,10 +19,16 @@ class BaseRule(cst.CSTTransformer):
     severity: str = "warning"
     fixable: bool = False
 
-    def __init__(self, file_path: str = "<string>", auto_fix: bool = False) -> None:
+    def __init__(
+        self,
+        file_path: str = "<string>",
+        auto_fix: bool = False,
+        options: dict | None = None,
+    ) -> None:
         super().__init__()
         self.file_path = file_path
         self.auto_fix = auto_fix and self.fixable
+        self.options = options or {}
         self.findings: List[Finding] = []
 
     def add_finding(

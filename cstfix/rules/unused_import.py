@@ -71,8 +71,13 @@ class UnusedImportRule(BaseRule):
 
     METADATA_DEPENDENCIES = (PositionProvider, ScopeProvider)
 
-    def __init__(self, file_path: str = "<string>", auto_fix: bool = False) -> None:
-        super().__init__(file_path=file_path, auto_fix=auto_fix)
+    def __init__(
+        self,
+        file_path: str = "<string>",
+        auto_fix: bool = False,
+        options: dict | None = None,
+    ) -> None:
+        super().__init__(file_path=file_path, auto_fix=auto_fix, options=options)
         self._exported_names: Set[str] = set()
         self._skip_reexport_file: bool = file_path.endswith("__init__.py")
 
