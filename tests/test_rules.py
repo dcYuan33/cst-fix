@@ -198,3 +198,23 @@ def test_csf005_keep_docstring_pass_option():
     assert '"""Override to customize request."""\n    pass' in res_keep.modified_code
     assert "def extra_pass(x):\n    return x" in res_keep.modified_code
     ast.parse(res_keep.modified_code)
+
+
+def test_csf007_respects_type_checking_and_string_annotations():
+    src = (
+        "from typing import TYPE_CHECKING\n"
+        "from pathlib import Path\n"
+        "import unused_mod\n"
+        "if TYPE_CHECKING:\n"
+        "    from collections.abc import Sequence\n"
+        'def load(p: "Path") -> None:\n'
+        "    return None\n"
+    )
+    res = analyze_source(src, rule_ids=["CSF007"], auto_fix=True)
+    assert res.error is None
+    assert len(res.findings) == 1
+    assert "unused_mod" in res.findings[0].message
+    assert "from pathlib import Path" in res.modified_code
+    assert "from collections.abc import Sequence" in res.modified_code
+    assert "unused_mod" not in res.modified_code
+    ast.parse(res.modified_code)
