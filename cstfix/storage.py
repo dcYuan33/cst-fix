@@ -55,6 +55,32 @@ class ResultStorage:
         with self._connect() as conn:
             conn.executescript(SCHEMA_SQL)
 
+    def _build_finding_rows(self, run_id: int, summary: ScanSummary) -> List[Tuple]:
+        rows: List[Tuple] = []
+        for file_res in summary.file_results:
+            for f in file_res.findings:
+                rows.append(
+                    (
+                        run_id, f.rule_id, f.file_path, f.line, f.column,
+                        f.severity, f.message, int(f.fixable), int(f.fixed),
+                    )
+                )
+        return rows
+
+    def _insert_findings(self, conn: sqlite3.Connection, rows: List[Tuple]) -> None:
+        if not rows:
+            return
+        conn.executemany(
+            """
+            INSERT INTO findings (
+                run_id, rule_id, file_path, line, column_num,
+                severity, message, fixable, fixed
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            rows,
+        )
+
     def save_summary(self, summary: ScanSummary) -> int:
         """保存一次扫描汇总及全部明细，返回 run_id。"""
         self.init_db()
@@ -71,45 +97,13 @@ class ResultStorage:
                 VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
-                    created_at,
-                    summary.target_path,
-                    summary.files_scanned,
-                    summary.files_with_issues,
-                    summary.files_modified,
-                    summary.total_findings,
-                    summary.total_fixed,
+                    created_at, summary.target_path, summary.files_scanned,
+                    summary.files_with_issues, summary.files_modified,
+                    summary.total_findings, summary.total_fixed,
                 ),
             )
             run_id = int(cursor.lastrowid)
-
-            rows = []
-            for file_res in summary.file_results:
-                for finding in file_res.findings:
-                    rows.append(
-                        (
-                            run_id,
-                            finding.rule_id,
-                            finding.file_path,
-                            finding.line,
-                            finding.column,
-                            finding.severity,
-                            finding.message,
-                            int(finding.fixable),
-                            int(finding.fixed),
-                        )
-                    )
-
-            if rows:
-                conn.executemany(
-                    """
-                    INSERT INTO findings (
-                        run_id, rule_id, file_path, line, column_num,
-                        severity, message, fixable, fixed
-                    )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    rows,
-                )
+            self._insert_findings(conn, self._build_finding_rows(run_id, summary))
 
         return run_id
 

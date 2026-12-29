@@ -48,6 +48,24 @@ def _collect_string_annotation_names(module: cst.Module) -> Set[str]:
     return refs
 
 
+def _extract_all_strings(small: cst.BaseSmallStatement) -> Set[str]:
+    if not isinstance(small, cst.Assign):
+        return set()
+    is_all = any(
+        isinstance(t.target, cst.Name) and t.target.value == "__all__"
+        for t in small.targets
+    )
+    if not is_all or not isinstance(small.value, (cst.List, cst.Tuple, cst.Set)):
+        return set()
+    exported: Set[str] = set()
+    for elem in small.value.elements:
+        if isinstance(elem.value, cst.SimpleString):
+            raw = elem.value.evaluated_value
+            if isinstance(raw, str):
+                exported.add(raw)
+    return exported
+
+
 def _collect_dunder_all(module: cst.Module) -> Set[str]:
     """提取模块顶层 `__all__ = [...]` / `(...)` 中显式导出的符号名。"""
     exported: Set[str] = set()
@@ -55,21 +73,7 @@ def _collect_dunder_all(module: cst.Module) -> Set[str]:
         if not isinstance(stmt, cst.SimpleStatementLine):
             continue
         for small in stmt.body:
-            if not isinstance(small, cst.Assign):
-                continue
-            is_all = any(
-                isinstance(t.target, cst.Name) and t.target.value == "__all__"
-                for t in small.targets
-            )
-            if not is_all:
-                continue
-            if isinstance(small.value, (cst.List, cst.Tuple, cst.Set)):
-                for elem in small.value.elements:
-                    val = elem.value
-                    if isinstance(val, cst.SimpleString):
-                        raw = val.evaluated_value
-                        if isinstance(raw, str):
-                            exported.add(raw)
+            exported.update(_extract_all_strings(small))
     return exported
 
 

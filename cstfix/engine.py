@@ -91,6 +91,31 @@ def analyze_source(
     return result
 
 
+def _aggregate_file_result(
+    summary: ScanSummary,
+    py_file: Path,
+    file_res: FileResult,
+    apply: bool,
+    auto_fix: bool,
+) -> None:
+    if file_res.error:
+        summary.files_with_errors += 1
+    if file_res.findings:
+        summary.files_with_issues += 1
+        summary.total_findings += len(file_res.findings)
+        for finding in file_res.findings:
+            summary.rule_counts[finding.rule_id] = summary.rule_counts.get(finding.rule_id, 0) + 1
+            if finding.fixed:
+                summary.total_fixed += 1
+
+    if apply and auto_fix and file_res.has_changes:
+        py_file.write_text(file_res.modified_code, encoding="utf-8")
+        file_res.applied = True
+        summary.files_modified += 1
+
+    summary.file_results.append(file_res)
+
+
 def scan_path(
     target_path: str | Path,
     rule_ids: Optional[Sequence[str]] = None,
@@ -126,21 +151,6 @@ def scan_path(
             keep_docstring_pass=keep_docstring_pass,
             rule_options=rule_options,
         )
-        if file_res.error:
-            summary.files_with_errors += 1
-        if file_res.findings:
-            summary.files_with_issues += 1
-            summary.total_findings += len(file_res.findings)
-            for finding in file_res.findings:
-                summary.rule_counts[finding.rule_id] = summary.rule_counts.get(finding.rule_id, 0) + 1
-                if finding.fixed:
-                    summary.total_fixed += 1
-
-        if apply and auto_fix and file_res.has_changes:
-            py_file.write_text(file_res.modified_code, encoding="utf-8")
-            file_res.applied = True
-            summary.files_modified += 1
-
-        summary.file_results.append(file_res)
+        _aggregate_file_result(summary, py_file, file_res, apply=apply, auto_fix=auto_fix)
 
     return summary

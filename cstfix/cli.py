@@ -160,63 +160,70 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: Optional[List[str]] = None) -> int:
-    parser = build_parser()
-    args = parser.parse_args(argv)
+def _cmd_rules() -> int:
+    print("内置规则列表：")
+    for rule_id in sorted(RULE_REGISTRY):
+        cls = RULE_REGISTRY[rule_id]
+        mode = "检测+修复" if cls.fixable else "仅检测"
+        print(f"  {rule_id} [{mode}] ({cls.name}) - {cls.description}")
+    return 0
 
-    if args.command == "rules":
-        print("内置规则列表：")
-        for rule_id in sorted(RULE_REGISTRY):
-            cls = RULE_REGISTRY[rule_id]
-            mode = "检测+修复" if cls.fixable else "仅检测"
-            print(f"  {rule_id} [{mode}] ({cls.name}) - {cls.description}")
+
+def _cmd_history(args: argparse.Namespace) -> int:
+    storage = ResultStorage(args.db)
+    runs = storage.list_runs(limit=args.limit)
+    if not runs:
+        print("暂无扫描记录。")
         return 0
-
-    if args.command == "history":
-        storage = ResultStorage(args.db)
-        runs = storage.list_runs(limit=args.limit)
-        if not runs:
-            print("暂无扫描记录。")
-            return 0
-        for run in runs:
-            print(
-                f"#{run['id']} {run['created_at']} | {run['target_path']} | "
-                f"files={run['files_scanned']} issues={run['total_findings']} fixed={run['total_fixed']}"
-            )
-            stats = storage.get_rule_stats(run["id"])
-            if stats:
-                detail = ", ".join(f"{rid}:{cnt}" for rid, cnt, _ in stats)
-                print(f"    规则明细: {detail}")
-        return 0
-
-    if args.command in ("scan", "fix"):
-        auto_fix = args.command == "fix"
-        apply_changes = bool(auto_fix and args.apply)
-        cfg = load_config(args.path)
-        effective_rules = args.rule or cfg.rules
-        effective_keep_pass = bool(args.keep_docstring_pass or cfg.keep_docstring_pass)
-        summary = scan_path(
-            args.path,
-            rule_ids=effective_rules,
-            auto_fix=auto_fix,
-            apply=apply_changes,
-            keep_docstring_pass=effective_keep_pass,
-            rule_options=cfg.to_rule_options(),
-            ignore_dirs=set(cfg.ignore_dirs) if cfg.ignore_dirs else None,
+    for run in runs:
+        print(
+            f"#{run['id']} {run['created_at']} | {run['target_path']} | "
+            f"files={run['files_scanned']} issues={run['total_findings']} fixed={run['total_fixed']}"
         )
-        _print_summary_text(summary, show_diff=auto_fix and not apply_changes)
+        stats = storage.get_rule_stats(run["id"])
+        if stats:
+            detail = ", ".join(f"{rid}:{cnt}" for rid, cnt, _ in stats)
+            print(f"    规则明细: {detail}")
+    return 0
 
-        if args.db:
-            run_id = ResultStorage(args.db).save_summary(summary)
-            print(f"\n已保存到 SQLite: {args.db} (run_id={run_id})")
-        if args.json_out:
-            _export_json(summary, Path(args.json_out))
-            print(f"已导出 JSON 报告: {args.json_out}")
-        if args.md_out:
-            _export_markdown(summary, Path(args.md_out))
-            print(f"已导出 Markdown 报告: {args.md_out}")
-        return 0
 
+def _cmd_scan_or_fix(args: argparse.Namespace) -> int:
+    auto_fix = args.command == "fix"
+    apply_changes = bool(auto_fix and args.apply)
+    cfg = load_config(args.path)
+    effective_rules = args.rule or cfg.rules
+    effective_keep_pass = bool(args.keep_docstring_pass or cfg.keep_docstring_pass)
+    summary = scan_path(
+        args.path,
+        rule_ids=effective_rules,
+        auto_fix=auto_fix,
+        apply=apply_changes,
+        keep_docstring_pass=effective_keep_pass,
+        rule_options=cfg.to_rule_options(),
+        ignore_dirs=set(cfg.ignore_dirs) if cfg.ignore_dirs else None,
+    )
+    _print_summary_text(summary, show_diff=auto_fix and not apply_changes)
+
+    if args.db:
+        run_id = ResultStorage(args.db).save_summary(summary)
+        print(f"\n已保存到 SQLite: {args.db} (run_id={run_id})")
+    if args.json_out:
+        _export_json(summary, Path(args.json_out))
+        print(f"已导出 JSON 报告: {args.json_out}")
+    if args.md_out:
+        _export_markdown(summary, Path(args.md_out))
+        print(f"已导出 Markdown 报告: {args.md_out}")
+    return 0
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    args = build_parser().parse_args(argv)
+    if args.command == "rules":
+        return _cmd_rules()
+    if args.command == "history":
+        return _cmd_history(args)
+    if args.command in ("scan", "fix"):
+        return _cmd_scan_or_fix(args)
     return 1
 
 
