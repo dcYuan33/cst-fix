@@ -11,6 +11,7 @@ from cstfix.config import load_config
 from cstfix.engine import scan_path
 from cstfix.models import ScanSummary
 from cstfix.rules import RULE_REGISTRY
+from cstfix.sarif import export_sarif
 from cstfix.storage import ResultStorage
 
 
@@ -132,6 +133,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_scan.add_argument("--db", help="将本次扫描结果写入指定 SQLite 数据库")
     p_scan.add_argument("--json", dest="json_out", help="导出 JSON 报告路径")
     p_scan.add_argument("--md", dest="md_out", help="导出 Markdown 报告路径")
+    p_scan.add_argument("--sarif", dest="sarif_out", help="导出 SARIF 2.1.0 报告路径")
 
     # fix
     p_fix = subparsers.add_parser("fix", help="自动修复可修复的代码异味")
@@ -148,6 +150,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_fix.add_argument("--db", help="将本次修复记录写入指定 SQLite 数据库")
     p_fix.add_argument("--json", dest="json_out", help="导出 JSON 报告路径")
     p_fix.add_argument("--md", dest="md_out", help="导出 Markdown 报告路径")
+    p_fix.add_argument("--sarif", dest="sarif_out", help="导出 SARIF 2.1.0 报告路径")
 
     # rules
     subparsers.add_parser("rules", help="列出全部内置检测/修复规则")
@@ -213,6 +216,9 @@ def _cmd_scan_or_fix(args: argparse.Namespace) -> int:
     if args.md_out:
         _export_markdown(summary, Path(args.md_out))
         print(f"已导出 Markdown 报告: {args.md_out}")
+    if args.sarif_out:
+        export_sarif(summary, Path(args.sarif_out))
+        print(f"已导出 SARIF 报告: {args.sarif_out}")
     return 0
 
 

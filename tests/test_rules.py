@@ -251,3 +251,24 @@ def test_pyproject_config_and_custom_complexity_thresholds(tmp_path: Path):
     assert res.error is None
     assert len(res.findings) == 1
     assert "嵌套深度" in res.findings[0].message
+
+
+def test_sarif_export_schema(tmp_path: Path):
+    import json
+    from cstfix.sarif import export_sarif
+
+    summary = scan_path(FIXTURE_FILE, auto_fix=False)
+    sarif_path = tmp_path / "results.sarif"
+    export_sarif(summary, sarif_path)
+
+    data = json.loads(sarif_path.read_text(encoding="utf-8"))
+    assert data["version"] == "2.1.0"
+    assert len(data["runs"]) == 1
+    driver = data["runs"][0]["tool"]["driver"]
+    assert driver["name"] == "cst-fix"
+    assert len(driver["rules"]) == 7
+    results = data["runs"][0]["results"]
+    assert len(results) == summary.total_findings
+    first_loc = results[0]["locations"][0]["physicalLocation"]
+    assert first_loc["region"]["startLine"] >= 1
+    assert first_loc["region"]["startColumn"] >= 1
